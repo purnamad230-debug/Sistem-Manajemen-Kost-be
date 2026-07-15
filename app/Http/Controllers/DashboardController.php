@@ -5,10 +5,10 @@ namespace App\Http\Controllers;
 use App\Http\Controllers\Controller;
 use App\Models\Room;
 use App\Models\Tenant;
-use App\Models\Payment;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Carbon\Carbon;
 use Exception;
 
 class DashboardController extends Controller
@@ -34,7 +34,8 @@ class DashboardController extends Controller
         } catch (Exception $e) {}
 
         try {
-            $pemasukanBulanIni = Payment::whereIn('status', ['Lunas', 'lunas'])
+            $pemasukanBulanIni = DB::table('payments')
+                ->whereIn('status', ['Lunas', 'lunas'])
                 ->whereMonth('created_at', now()->month)
                 ->whereYear('created_at', now()->year)
                 ->sum('jumlah');
@@ -72,18 +73,18 @@ class DashboardController extends Controller
             $isiPengumuman = $latestPengumuman ? $latestPengumuman->isi_pengumuman : 'Belum ada pengumuman baru.';
 
             // 2. Ambil data kamar & profil kos penghuni
-            // (Sesuaikan relasi model atau field tabel Anda jika berbeda)
             $tenant = Tenant::where('user_id', $user->id)->first();
             $room = $tenant ? Room::find($tenant->room_id) : null;
 
             // 3. Ambil riwayat transaksi pembayaran penghuni
-            $payments = Payment::where('tenant_id', $tenant->id ?? 0)
+            $payments = DB::table('payments')
+                ->where('tenant_id', $tenant->id ?? 0)
                 ->orderBy('id', 'desc')
                 ->get()
                 ->map(function ($p) {
                     return [
-                        'bulan_bayar' => $p->bulan_tagihan ?? $p->created_at->format('F'),
-                        'jumlah_bayar' => 'Rp ' . number_format($p->jumlah ?? 0, 0, ',', '.'), // atau sesuaikan format uang Anda
+                        'bulan_bayar' => $p->bulan_tagihan ?? Carbon::parse($p->created_at)->format('F'),
+                        'jumlah_bayar' => 'Rp ' . number_format($p->jumlah ?? 0, 0, ',', '.'),
                         'status' => strtolower($p->status)
                     ];
                 });
@@ -94,7 +95,8 @@ class DashboardController extends Controller
             $bulanSekarang = $namaBulanIndo[now()->month - 1];
 
             // Cek apakah ada record pembayaran lunas untuk bulan berjalan ini
-            $sudahLunasBulanIni = Payment::where('tenant_id', $tenant->id ?? 0)
+            $sudahLunasBulanIni = DB::table('payments')
+                ->where('tenant_id', $tenant->id ?? 0)
                 ->whereIn('status', ['Lunas', 'lunas', 'success'])
                 ->where(function($query) use ($bulanSekarang) {
                     $query->whereMonth('created_at', now()->month)
@@ -124,7 +126,7 @@ class DashboardController extends Controller
                     'pengumuman' => $isiPengumuman,
                     'kost' => [
                         'nomor_kamar' => $room ? $room->nomor_kamar : 'Belum Set',
-                        'tanggal_masuk' => $tenant ? \Carbon\Carbon::parse($tenant->tanggal_masuk)->format('Y-m-d') : '-',
+                        'tanggal_masuk' => $tenant ? Carbon::parse($tenant->tanggal_masuk)->format('Y-m-d') : '-',
                         'tagihan' => $room ? 'Rp ' . number_format($room->harga ?? 500000, 0, ',', '.') : 'Rp 0',
                         'jatuh_tempo' => 'Tanggal 05 Setiap Bulan',
                         'no_hp' => $tenant->no_hp ?? '-',
@@ -133,7 +135,7 @@ class DashboardController extends Controller
                         'pesan_pengingat' => $pesanPengingat
                     ],
                     'payments' => $payments,
-                    'complaints' => DB::table('complaints')->where('tenant_id', $tenant->id ?? 0)->get() // Sesuaikan tabel keluhan Anda
+                    'complaints' => DB::table('complaints')->where('tenant_id', $tenant->id ?? 0)->get()
                 ]
             ], 200)
             ->header('Access-Control-Allow-Origin', 'http://localhost:5173');
@@ -147,7 +149,6 @@ class DashboardController extends Controller
     // =========================================================================
     // 📢 FITUR SIARKAN PENGUMUMAN KOST (DARI ADMIN KE PENGHUNI)
     // =========================================================================
-
     public function storePengumuman(Request $request): JsonResponse
     {
         try {
